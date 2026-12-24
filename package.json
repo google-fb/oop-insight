@@ -1,0 +1,21 @@
+{
+  "name": "oop-insight",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite build && node server/main.mjs",
+    "build": "vite build",
+    "start": "node server/main.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@vitejs/plugin-vue": "^5.2.4",
+    "pinia": "^3.0.4",
+    "prettier": "^3.10.3",
+    "vite": "^6.4.6",
+    "vue": "^3.5.48"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
