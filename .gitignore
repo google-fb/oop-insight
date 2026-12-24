@@ -8,6 +8,6 @@ dist/
 *.log
 *.xlsx
 *.pem
-data/
-raw/
+/data/
+/raw/
 .DS_Store

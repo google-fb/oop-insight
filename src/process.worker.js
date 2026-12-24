@@ -1,13 +1,38 @@
 import { analyze } from "./raw.js";
 import { engine } from "./engine.js";
+import { saveDataset, loadDataset } from "./idb.js";
 let local;
-self.onmessage = async ({ data: { file, id, path, body } }) => {
+self.onmessage = async ({ data: { file, files, hydrate, id, path, body } }) => {
   try {
-    if (file) {
-      local = engine(
-        await analyze(file, (progress) => postMessage({ progress })),
+    if (hydrate) {
+      const record = await loadDataset();
+      if (!record?.reports || !record?.detail) {
+        postMessage({ empty: true });
+        return;
+      }
+      local = engine({ reports: record.reports, detail: record.detail });
+      postMessage({ ready: local.trend, restored: true, savedAt: record.savedAt });
+      return;
+    }
+    if (file || files) {
+      const parsed = await analyze(files ?? file, (progress) =>
+        postMessage({ progress }),
       );
-      postMessage({ ready: local.trend });
+      local = engine(parsed);
+      let saved = false;
+      try {
+        postMessage({ progress: "儲存至瀏覽器 IndexedDB" });
+        await saveDataset({
+          reports: parsed.reports,
+          detail: parsed.detail,
+          trend: local.trend,
+          savedAt: Date.now(),
+        });
+        saved = true;
+      } catch {
+        saved = false;
+      }
+      postMessage({ ready: local.trend, saved });
       return;
     }
     const [route, query] = path.split("?");

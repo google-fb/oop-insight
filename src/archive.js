@@ -1,5 +1,57 @@
+function parseCsv(text, name, columns, accept) {
+  let row = [],
+    quoted = false,
+    field = "",
+    indices;
+  for (let j = 0; j <= text.length; j++) {
+    const c = text[j] ?? "\n";
+    if (c === '"') {
+      if (quoted && text[j + 1] === '"') {
+        field += '"';
+        j++;
+      } else if (quoted || !field) quoted = !quoted;
+      else field += c;
+    } else if (!quoted && (c === ";" || c === "\n")) {
+      row.push(field.endsWith("\r") ? field.slice(0, -1) : field);
+      field = "";
+      if (c === "\n") {
+        if (!indices)
+          indices = columns.split(" ").map((k) => {
+            const index = row.indexOf(k);
+            if (index < 0) throw Error(name + ".csv 缺少 " + k);
+            return index;
+          });
+        else if (row.length > 1)
+          accept(...indices.map((idx) => row[idx] ?? ""));
+        row = [];
+      }
+    } else field += c;
+  }
+  if (quoted) throw Error(name + ".csv 引號不完整。");
+}
+
 // Read only explicitly named CSV entries. No filesystem extraction.
 export async function archive(file) {
+  if (Array.isArray(file)) {
+    const entries = new Map();
+    let total = 0;
+    for (const f of file) {
+      const name = (f.name || "").split(/[\\/]/).pop();
+      if (!name.toLowerCase().endsWith(".csv")) continue;
+      if (entries.has(name.toLowerCase()))
+        throw Error("有重複 CSV，請只匯入一套資料。");
+      total += f.size || 0;
+      if (total > 320 * 1024 * 1024) throw Error("CSV 總大小超過 320 MiB。");
+      entries.set(name.toLowerCase(), f);
+    }
+    return async function rows(name, columns, accept) {
+      const f = entries.get(name.toLowerCase() + ".csv");
+      if (!f) throw Error("缺少 " + name + ".csv");
+      const decoder = new TextDecoder(name === "chapter" ? "big5" : "utf-8");
+      const text = decoder.decode(await f.arrayBuffer());
+      parseCsv(text, name, columns, accept);
+    };
+  }
   if (file.size > 80 * 1024 * 1024) throw Error("ZIP 超過 80 MiB。");
   const bytes = new Uint8Array(await file.arrayBuffer()),
     view = new DataView(bytes.buffer);
@@ -54,34 +106,6 @@ export async function archive(file) {
     }
     if (len !== size) throw Error("資料不完整。");
     text += decoder.decode();
-    let row = [],
-      quoted = false,
-      field = "",
-      indices;
-    for (let j = 0; j <= text.length; j++) {
-      const c = text[j] ?? "\n";
-      if (c === '"') {
-        if (quoted && text[j + 1] === '"') {
-          field += '"';
-          j++;
-        } else if (quoted || !field) quoted = !quoted;
-        else field += c;
-      } else if (!quoted && (c === ";" || c === "\n")) {
-        row.push(field.endsWith("\r") ? field.slice(0, -1) : field);
-        field = "";
-        if (c === "\n") {
-          if (!indices)
-            indices = columns.split(" ").map((k) => {
-              const index = row.indexOf(k);
-              if (index < 0) throw Error(name + ".csv 缺少 " + k);
-              return index;
-            });
-          else if (row.length > 1)
-            accept(...indices.map((idx) => row[idx] ?? ""));
-          row = [];
-        }
-      } else field += c;
-    }
-    if (quoted) throw Error(name + ".csv 引號不完整。");
+    parseCsv(text, name, columns, accept);
   };
 }

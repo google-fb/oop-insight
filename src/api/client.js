@@ -1,4 +1,5 @@
 import { offline, localQuery } from "../local";
+import { geminiHeaders } from "../settings";
 export async function api(path, body, signal) {
   if (offline.value) return localQuery(path, body, signal);
   const res = await fetch(
@@ -7,7 +8,10 @@ export async function api(path, body, signal) {
       ? {
           method: "POST",
           signal,
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            ...geminiHeaders(),
+          },
           body: JSON.stringify(body),
         }
       : { signal },
