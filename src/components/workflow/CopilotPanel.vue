@@ -1,9 +1,11 @@
 <script setup>
-import { computed, nextTick, ref } from "vue";
+import { nextTick, ref } from "vue";
 import {
-  geminiKey,
-  geminiModel,
-  geminiHeaders,
+  aiProvider,
+  hasActiveKey as hasKey,
+  activeModel,
+  activeProviderLabel,
+  aiHeaders,
   settingsOpen,
 } from "../../settings";
 
@@ -37,7 +39,6 @@ const props = defineProps({
 
 const emit = defineEmits(["apply", "toggle-collapse"]);
 
-const hasKey = computed(() => Boolean(geminiKey.value.trim()));
 const draft = ref("");
 const busy = ref(false);
 const lastPrompt = ref("");
@@ -48,7 +49,7 @@ const messages = ref([
   {
     id: 1,
     role: "assistant",
-    text: "嗨！我是 AI 工作流助理。輸入你的 Gemini API Key 後，就能用自然語言像 n8n / Orange 一樣在畫布上建立或調整分析流程（僅會傳送指令與節點結構，不會上傳學生原始資料）。",
+    text: "嗨！我是 AI 工作流助理。在右上角齒輪填入 Gemini 或 OpenRouter API Key 後，就能用自然語言像 n8n / Orange 一樣在畫布上建立或調整分析流程（僅會傳送指令與節點結構，不會上傳學生原始資料）。",
     applied: null,
     error: false,
   },
@@ -82,15 +83,17 @@ function extractWorkflowPayload(data) {
   };
 }
 
-async function runWithGemini(text) {
+async function runWithAi(text) {
+  const provider = aiProvider.value;
+  const label = activeProviderLabel.value;
   const res = await fetch("/api/copilot", {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...geminiHeaders() },
+    headers: { "Content-Type": "application/json", ...aiHeaders() },
     body: JSON.stringify({
       prompt: text,
       nodes: props.nodes,
       edges: props.edges,
-      mode: "gemini",
+      mode: provider,
     }),
   });
 
@@ -106,12 +109,12 @@ async function runWithGemini(text) {
       data?.detail ||
       data?.error ||
       data?.message ||
-      `Gemini 生成失敗（HTTP ${res.status}），請檢查 API Key 與模型名稱。`;
+      `${label} 生成失敗（HTTP ${res.status}），請檢查 API Key 與模型名稱。`;
     pushMessage({
       role: "assistant",
       text: errMsg,
       applied: null,
-      source: "gemini",
+      source: "ai",
       error: true,
       retryPrompt: text,
     });
@@ -128,15 +131,15 @@ async function runWithGemini(text) {
         nodes: payload.nodes.length,
         edges: payload.edges.length,
       },
-      source: "gemini",
+      source: "ai",
       error: false,
     });
   } else {
     pushMessage({
       role: "assistant",
-      text: data?.reply || "Gemini 未回傳可用的工作流節點資料，請換個方式描述再試一次。",
+      text: data?.reply || `${label} 未回傳可用的工作流節點資料，請換個方式描述再試一次。`,
       applied: null,
-      source: "gemini",
+      source: "ai",
       error: true,
       retryPrompt: text,
     });
@@ -162,13 +165,13 @@ async function sendPrompt(rawText) {
 
   busy.value = true;
   try {
-    await runWithGemini(text);
+    await runWithAi(text);
   } catch (err) {
     pushMessage({
       role: "assistant",
-      text: err?.message || "呼叫 Gemini 時發生預期外錯誤。",
+      text: err?.message || `呼叫 ${activeProviderLabel.value} 時發生預期外錯誤。`,
       applied: null,
-      source: "gemini",
+      source: "ai",
       error: true,
       retryPrompt: text,
     });
@@ -222,7 +225,7 @@ function handleKeydown(e) {
       </div>
 
       <div v-if="!hasKey" class="copilot-key-gate">
-        <span>請先填寫 Gemini API Key 才能使用 AI Chat</span>
+        <span>請先填寫 Gemini 或 OpenRouter API Key 才能使用 AI Chat</span>
         <button
           type="button"
           class="copilot-key-btn"
@@ -232,8 +235,8 @@ function handleKeydown(e) {
         </button>
       </div>
       <div v-else class="copilot-model-bar">
-        <span class="copilot-model-pill" :title="geminiModel">
-          ✦ {{ geminiModel }}
+        <span class="copilot-model-pill" :title="`${activeProviderLabel} · ${activeModel}`">
+          ✦ {{ activeProviderLabel }} · {{ activeModel }}
         </span>
         <button
           type="button"
@@ -274,7 +277,7 @@ function handleKeydown(e) {
           </div>
 
           <button
-            v-if="msg.error && msg.source === 'gemini'"
+            v-if="msg.error && msg.source === 'ai'"
             type="button"
             class="copilot-switch-btn"
             :disabled="busy"
@@ -285,7 +288,7 @@ function handleKeydown(e) {
         </div>
 
         <div v-if="busy" class="copilot-msg copilot-msg-assistant copilot-thinking">
-          Gemini 正在規劃工作流節點…
+          {{ activeProviderLabel }} 正在規劃工作流節點…
         </div>
       </div>
 
@@ -304,7 +307,7 @@ function handleKeydown(e) {
         ></textarea>
         <div class="copilot-composer-foot">
           <span class="copilot-hint">
-            {{ hasKey ? "已連線 Gemini 設定" : "尚未設定 API Key" }}
+            {{ hasKey ? `使用 ${activeProviderLabel}` : "尚未設定 API Key" }}
           </span>
           <button
             type="submit"

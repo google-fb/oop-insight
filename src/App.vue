@@ -13,7 +13,7 @@ import {
 import InfoModal from "./components/InfoModal.vue";
 import SettingsModal from "./components/SettingsModal.vue";
 import WorkflowStudio from "./views/WorkflowStudio.vue";
-import { geminiKey, settingsOpen } from "./settings";
+import { hasActiveKey, activeProviderLabel, settingsOpen } from "./settings";
 import { methods } from "./data/methods";
 const file = ref(null),
   dragging = ref(false),
@@ -106,9 +106,13 @@ watch(
       <button
         type="button"
         class="gear-btn"
-        :class="{ configured: Boolean(geminiKey) }"
-        aria-label="系統設定（Gemini API Key）"
-        :title="geminiKey ? '系統設定（已填入 Gemini Key）' : '系統設定（Gemini API Key）'"
+        :class="{ configured: hasActiveKey }"
+        aria-label="系統設定（AI API Key）"
+        :title="
+          hasActiveKey
+            ? `系統設定（已設定 ${activeProviderLabel} Key）`
+            : '系統設定（Gemini / OpenRouter API Key）'
+        "
         @click="settingsOpen = true"
       >
         <svg
@@ -127,7 +131,7 @@ watch(
             d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"
           />
         </svg>
-        <span v-if="geminiKey" class="gear-dot"></span>
+        <span v-if="hasActiveKey" class="gear-dot"></span>
       </button>
     </div>
   </header>

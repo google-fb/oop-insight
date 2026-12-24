@@ -1,39 +1,154 @@
 <script setup>
-import { ref, onMounted, onBeforeUnmount } from "vue";
+import { ref, computed, onMounted, onBeforeUnmount } from "vue";
 import {
+  aiProvider,
   geminiKey,
   geminiModel,
+  openRouterKey,
+  openRouterModel,
   DEFAULT_GEMINI_MODEL,
+  DEFAULT_OPENROUTER_MODEL,
   saveSettings,
   clearSettings,
 } from "../settings";
 
 const emit = defineEmits(["close"]);
 
-const draftKey = ref(geminiKey.value);
-const draftModel = ref(geminiModel.value || DEFAULT_GEMINI_MODEL);
+const draftProvider = ref(aiProvider.value);
+const draftGeminiKey = ref(geminiKey.value);
+const draftGeminiModel = ref(geminiModel.value || DEFAULT_GEMINI_MODEL);
+const draftOrKey = ref(openRouterKey.value);
+const draftOrModel = ref(openRouterModel.value || DEFAULT_OPENROUTER_MODEL);
 const showKey = ref(false);
 const saved = ref(false);
+const testing = ref(false);
+const testResult = ref(null); // { ok: boolean, text: string }
 
-const modelPresets = [
+const geminiPresets = [
   { value: "gemini-3.5-flash-lite", label: "gemini-3.5-flash-lite（預設／快速）" },
+  { value: "gemini-helium", label: "gemini-helium" },
   { value: "gemini-2.5-flash", label: "gemini-2.5-flash（均衡）" },
   { value: "gemini-2.5-pro", label: "gemini-2.5-pro（高階推理）" },
 ];
 
+const openRouterPresets = [
+  { value: "google/gemini-2.5-flash", label: "google/gemini-2.5-flash（預設）" },
+  { value: "google/gemini-3.5-flash-lite", label: "google/gemini-3.5-flash-lite" },
+  { value: "google/gemini-helium", label: "google/gemini-helium" },
+  { value: "openai/gpt-4o-mini", label: "openai/gpt-4o-mini" },
+  { value: "anthropic/claude-sonnet-4", label: "anthropic/claude-sonnet-4" },
+  { value: "meta-llama/llama-3.3-70b-instruct:free", label: "llama-3.3-70b-instruct:free" },
+];
+
+const isOpenRouter = computed(() => draftProvider.value === "openrouter");
+const currentKey = computed({
+  get: () => (isOpenRouter.value ? draftOrKey.value : draftGeminiKey.value),
+  set: (v) => {
+    if (isOpenRouter.value) draftOrKey.value = v;
+    else draftGeminiKey.value = v;
+  },
+});
+const currentModel = computed({
+  get: () => (isOpenRouter.value ? draftOrModel.value : draftGeminiModel.value),
+  set: (v) => {
+    if (isOpenRouter.value) draftOrModel.value = v;
+    else draftGeminiModel.value = v;
+  },
+});
+const currentPresets = computed(() =>
+  isOpenRouter.value ? openRouterPresets : geminiPresets,
+);
+const canClear = computed(() =>
+  isOpenRouter.value
+    ? Boolean(draftOrKey.value || openRouterKey.value)
+    : Boolean(draftGeminiKey.value || geminiKey.value),
+);
+
+function switchProvider(next) {
+  draftProvider.value = next;
+  showKey.value = false;
+  testResult.value = null;
+}
+
+async function onTest() {
+  const key = currentKey.value.trim();
+  const model =
+    currentModel.value.trim().replace(/^["']+|["']+$/g, "").trim() ||
+    (isOpenRouter.value ? DEFAULT_OPENROUTER_MODEL : DEFAULT_GEMINI_MODEL);
+  if (!key) {
+    testResult.value = {
+      ok: false,
+      text: `請先輸入 ${isOpenRouter.value ? "OpenRouter" : "Gemini"} API Key 再測試。`,
+    };
+    return;
+  }
+  testing.value = true;
+  testResult.value = null;
+  try {
+    const headers = {
+      "Content-Type": "application/json",
+      "x-ai-provider": draftProvider.value,
+    };
+    if (isOpenRouter.value) {
+      headers["x-openrouter-key"] = key;
+      headers["x-openrouter-model"] = model;
+    } else {
+      headers["x-gemini-key"] = key;
+      headers["x-gemini-model"] = model;
+    }
+    const res = await fetch("/api/ai-test", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({}),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.ok) {
+      testResult.value = {
+        ok: true,
+        text: data.message || `連線成功（${model}）`,
+      };
+    } else {
+      testResult.value = {
+        ok: false,
+        text: data?.detail || `測試失敗（HTTP ${res.status}）`,
+      };
+    }
+  } catch (err) {
+    testResult.value = {
+      ok: false,
+      text: err?.message || "連線測試發生錯誤，請檢查網路狀態。",
+    };
+  } finally {
+    testing.value = false;
+  }
+}
+
 function onSave() {
-  saveSettings({ key: draftKey.value, model: draftModel.value });
+  saveSettings({
+    provider: draftProvider.value,
+    key: draftGeminiKey.value,
+    model: draftGeminiModel.value,
+    orKey: draftOrKey.value,
+    orModel: draftOrModel.value,
+  });
   saved.value = true;
   setTimeout(() => {
     saved.value = false;
     emit("close");
-  }, 500);
+  }, 450);
 }
 
 function onClear() {
-  draftKey.value = "";
-  draftModel.value = DEFAULT_GEMINI_MODEL;
-  clearSettings();
+  if (isOpenRouter.value) {
+    draftOrKey.value = "";
+    draftOrModel.value = DEFAULT_OPENROUTER_MODEL;
+    clearSettings("openrouter");
+  } else {
+    draftGeminiKey.value = "";
+    draftGeminiModel.value = DEFAULT_GEMINI_MODEL;
+    clearSettings("gemini");
+  }
+  testResult.value = null;
   saved.value = false;
 }
 
@@ -56,7 +171,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
       <div class="modal-head">
         <div>
           <span class="modal-code">SETTINGS</span>
-          <h2 id="settings-modal-title">系統設定 · Gemini API</h2>
+          <h2 id="settings-modal-title">系統設定 · AI API</h2>
         </div>
         <button
           type="button"
@@ -69,26 +184,51 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
       </div>
 
       <div class="modal-body">
+        <div class="provider-tabs" role="tablist" aria-label="AI 服務商">
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="!isOpenRouter"
+            class="provider-tab"
+            :class="{ on: !isOpenRouter }"
+            @click="switchProvider('gemini')"
+          >
+            Gemini API
+            <span v-if="draftGeminiKey.trim()" class="provider-dot"></span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="isOpenRouter"
+            class="provider-tab"
+            :class="{ on: isOpenRouter }"
+            @click="switchProvider('openrouter')"
+          >
+            OpenRouter
+            <span v-if="draftOrKey.trim()" class="provider-dot"></span>
+          </button>
+        </div>
+
         <p class="modal-summary">
-          填寫 API Key 後即可使用右側 <b>AI 工作流助理</b>（生成／修改畫布節點）與 <b>F07 AI 教學助理</b> 的 Gemini 模式。模型名稱可直接自由輸入，或從建議清單選擇。
+          目前選用 <strong>{{ isOpenRouter ? "OpenRouter" : "Gemini API" }}</strong>。填寫 API Key 後按「儲存設定」，右側 <strong>AI 工作流助理</strong> 就會使用此服務商；模型名稱可直接自由輸入，也可先按「測試連線」。
         </p>
 
         <div class="settings-form">
           <label>
             <span class="settings-label">
-              Gemini API Key
+              {{ isOpenRouter ? "OpenRouter API Key" : "Gemini API Key" }}
               <span
                 class="settings-status"
-                :class="{ set: Boolean(draftKey.trim()) }"
+                :class="{ set: Boolean(currentKey.trim()) }"
               >
-                {{ draftKey.trim() ? "已填入" : "未設定" }}
+                {{ currentKey.trim() ? "已填入" : "未設定" }}
               </span>
             </span>
             <div class="settings-key-row">
               <input
-                v-model="draftKey"
+                v-model="currentKey"
                 :type="showKey ? 'text' : 'password'"
-                placeholder="AIza..."
+                :placeholder="isOpenRouter ? 'sk-or-v1-...' : 'AIza...'"
                 autocomplete="off"
                 spellcheck="false"
               />
@@ -103,28 +243,49 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
           </label>
 
           <label>
-            <span class="settings-label">Gemini 模型（可自行輸入）</span>
-            <input
-              v-model="draftModel"
-              type="text"
-              list="gemini-model-presets"
-              placeholder="例如 gemini-2.5-flash"
-              autocomplete="off"
-              spellcheck="false"
-              class="settings-model-input"
-            />
-            <datalist id="gemini-model-presets">
-              <option v-for="m in modelPresets" :key="m.value" :value="m.value">
+            <span class="settings-label">
+              {{ isOpenRouter ? "OpenRouter 模型（可自行輸入）" : "Gemini 模型（可自行輸入）" }}
+            </span>
+            <div class="settings-key-row">
+              <input
+                v-model="currentModel"
+                type="text"
+                :list="isOpenRouter ? 'openrouter-model-presets' : 'gemini-model-presets'"
+                :placeholder="isOpenRouter ? '例如 google/gemini-2.5-flash' : '例如 gemini-2.5-flash'"
+                autocomplete="off"
+                spellcheck="false"
+                class="settings-model-input"
+              />
+              <button
+                type="button"
+                class="settings-test-btn"
+                :disabled="testing || !currentKey.trim()"
+                @click="onTest"
+              >
+                {{ testing ? "測試中…" : "測試連線" }}
+              </button>
+            </div>
+            <datalist :id="isOpenRouter ? 'openrouter-model-presets' : 'gemini-model-presets'">
+              <option v-for="m in currentPresets" :key="m.value" :value="m.value">
                 {{ m.label }}
               </option>
             </datalist>
           </label>
+
+          <div
+            v-if="testResult"
+            class="settings-test-result"
+            :class="{ ok: testResult.ok, err: !testResult.ok }"
+            role="status"
+          >
+            {{ testResult.ok ? "✓ " : "✕ " }}{{ testResult.text }}
+          </div>
         </div>
 
         <div class="settings-note">
           <b>隱私與安全性說明</b>
           <p>
-            金鑰僅保存在目前瀏覽器分頁的 <code>sessionStorage</code>，關閉分頁即自動清除；發送請求時僅透過 <code>x-gemini-key</code> 標頭轉發至 Gemini API，伺服器不會寫入磁碟或記錄。使用本機上傳資料（Raw ZIP / CSV）時，AI 工作流助理僅會傳送你的指令與節點結構，<b>不會上傳任何學生原始資料</b>。
+            金鑰僅保存在目前瀏覽器分頁的 <code>sessionStorage</code>，關閉分頁即自動清除；請求僅透過 <code>x-gemini-key</code> / <code>x-openrouter-key</code> 標頭轉發，伺服器不會寫入磁碟或記錄。使用本機 Raw 資料時，AI 工作流助理僅傳送指令與節點結構，<strong>不會上傳任何學生原始資料</strong>。
           </p>
         </div>
       </div>
@@ -133,10 +294,10 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
         <button
           type="button"
           class="settings-clear"
-          :disabled="!draftKey && !geminiKey"
+          :disabled="!canClear"
           @click="onClear"
         >
-          清除金鑰
+          清除此金鑰
         </button>
         <div class="settings-foot-right">
           <button type="button" class="settings-cancel" @click="emit('close')">
@@ -153,7 +314,45 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
 
 <style scoped>
 .settings-modal {
-  width: min(100%, 520px);
+  width: min(100%, 540px);
+}
+.provider-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 4px;
+  margin-bottom: 14px;
+  border-radius: 10px;
+  background: #edf4f0;
+  border: 1px solid #d4e3db;
+}
+.provider-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 12px;
+  font-size: 13px;
+  font-weight: 700;
+  border-radius: 8px;
+  background: transparent;
+  color: #4f6662;
+  border: none;
+}
+.provider-tab:hover {
+  background: #dce8e1;
+  filter: none;
+}
+.provider-tab.on {
+  background: #fff;
+  color: #103f3b;
+  box-shadow: 0 2px 6px rgba(16, 63, 59, 0.1);
+}
+.provider-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #16a34a;
 }
 .settings-form {
   display: grid;
@@ -207,6 +406,37 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
 .settings-toggle:hover {
   background: #dce8e1;
   filter: none;
+}
+.settings-test-btn {
+  flex-shrink: 0;
+  padding: 8px 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  background: #14635c;
+  color: #fff;
+  border: none;
+  white-space: nowrap;
+}
+.settings-test-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.settings-test-result {
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.settings-test-result.ok {
+  background: #e6f6ee;
+  border: 1px solid #9bd8bc;
+  color: #10574f;
+}
+.settings-test-result.err {
+  background: #fdf2f0;
+  border: 1px solid #eabcb6;
+  color: #a93226;
 }
 .settings-note {
   padding: 12px 14px;
